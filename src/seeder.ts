@@ -170,6 +170,7 @@ async function seed(): Promise<void> {
         email: researcherEmail,
         passwordHash,
         role: AccountRole.RESEARCHER,
+        emailConfirmedAt: new Date(),
       });
       researcher = await userRepository.save(researcher);
       console.log(`[Seeder] Created demo researcher: ${researcher.email}`);
@@ -191,6 +192,7 @@ async function seed(): Promise<void> {
         email: labOwnerEmail,
         passwordHash,
         role: AccountRole.LAB_OWNER,
+        emailConfirmedAt: new Date(),
       });
       labOwner = await userRepository.save(labOwner);
       console.log(`[Seeder] Created demo lab owner: ${labOwner.email}`);
