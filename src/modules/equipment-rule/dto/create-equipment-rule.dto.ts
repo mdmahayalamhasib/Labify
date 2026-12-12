@@ -35,6 +35,16 @@ export class CreateEquipmentRuleDto {
   advanceBookingDays?: number;
 
   @IsOptional()
+  @IsInt()
+  @Min(1)
+  weeklyQuota?: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  bufferMinutes?: number;
+
+  @IsOptional()
   @IsBoolean()
   isActive?: boolean;
 }

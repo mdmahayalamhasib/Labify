@@ -7,6 +7,7 @@ import { Repository } from "typeorm";
 import { CreateMilestoneDto,UpdateMilestoneDto, } from "./dto/milestone.dto";
 import { Milestone } from "./entities/milestone.entity";
 import { Project } from "../project/entities/project.entity";
+import { withMilestoneProgress } from "./milestone-progress";
 
 
 @Injectable()
@@ -30,20 +31,22 @@ async createMilestone(dto: CreateMilestoneDto) {
 
   const milestone = this.milestoneRepository.create(dto);
 
-  return await this.milestoneRepository.save(milestone);
+  const saved = await this.milestoneRepository.save(milestone);
+  return withMilestoneProgress({ ...saved, tasks: [] });
 }
 async getAllMilestones(page: number, limit: number) {
   const [milestones, total] =
     await this.milestoneRepository.findAndCount({
       relations: {
         project: true,
+        tasks: true,
       },
       skip: (page - 1) * limit,
       take: limit,
     });
 
   return {
-    data: milestones,
+    data: milestones.map((milestone) => withMilestoneProgress(milestone)),
     meta: {
       page,
       limit,
@@ -57,6 +60,7 @@ async getMilestoneById(id: string) {
     where: { milestoneId: id },
     relations: {
       project: true,
+      tasks: true,
     },
   });
 
@@ -64,7 +68,7 @@ async getMilestoneById(id: string) {
     throw new NotFoundException("Milestone not found");
   }
 
-  return milestone;
+  return withMilestoneProgress(milestone);
 }
 async updateMilestone(id: string, dto: UpdateMilestoneDto) {
   const milestone = await this.milestoneRepository.findOne({
@@ -77,7 +81,8 @@ async updateMilestone(id: string, dto: UpdateMilestoneDto) {
 
   Object.assign(milestone, dto);
 
-  return await this.milestoneRepository.save(milestone);
+  await this.milestoneRepository.save(milestone);
+  return this.getMilestoneById(id);
 }
 async deleteMilestone(id: string) {
   const milestone = await this.milestoneRepository.findOne({

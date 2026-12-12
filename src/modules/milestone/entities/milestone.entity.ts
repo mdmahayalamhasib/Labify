@@ -3,12 +3,14 @@ import {
   PrimaryGeneratedColumn,
   Column,
   ManyToOne,
+  OneToMany,
   JoinColumn,
   CreateDateColumn,
   UpdateDateColumn,
 } from "typeorm";
 
 import { Project } from "../../project/entities/project.entity";
+import { Task } from "../../task/entities/task.entity";
 import { MilestoneStatus } from "../../../common/enums/milestone-status.enum";
 
 @Entity({ name: "milestones" })
@@ -32,9 +34,12 @@ export class Milestone {
   })
   status!: MilestoneStatus;
 
-  @ManyToOne(() => Project)
+  @ManyToOne(() => Project, (project) => project.milestones)
   @JoinColumn({ name: "project_id" })
   project!: Project;
+
+  @OneToMany(() => Task, (task) => task.milestone)
+  tasks?: Task[];
 
   @CreateDateColumn()
   createdAt!: Date;
