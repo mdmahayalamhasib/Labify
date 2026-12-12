@@ -1,10 +1,12 @@
 import { ProjectStatus } from "../../../common/enums/project-status.enum";
+import { Milestone } from "../../milestone/entities/milestone.entity";
 import {
   Column,
+  CreateDateColumn,
   Entity,
+  OneToMany,
   PrimaryGeneratedColumn,
   UpdateDateColumn,
-  CreateDateColumn,
 } from "typeorm";
 
 @Entity({ name: "projects" })
@@ -24,6 +26,9 @@ export class Project {
 
   @Column({ type: "date", nullable: true })
   dueDate?: Date;
+
+  @OneToMany(() => Milestone, (milestone) => milestone.project)
+  milestones?: Milestone[];
 
   @CreateDateColumn()
   createdAt!: Date;

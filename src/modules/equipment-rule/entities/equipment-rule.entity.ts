@@ -34,6 +34,12 @@ export class EquipmentRule {
   @Column({ type: "int", nullable: true })
   advanceBookingDays?: number;
 
+  @Column({ type: "int", nullable: true })
+  weeklyQuota?: number;
+
+  @Column({ type: "int", nullable: true })
+  bufferMinutes?: number;
+
   @Column({ default: true })
   isActive!: boolean;
 
