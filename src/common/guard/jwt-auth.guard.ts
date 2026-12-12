@@ -10,12 +10,22 @@ export class JwtAuthGuard extends AuthGuard("jwt") {
     super();
   }
   // Validate the JWT
-  canActivate(context: ExecutionContext) {
+  async canActivate(context: ExecutionContext): Promise<boolean> {
     const isPublic = this.reflector.getAllAndOverride<boolean>(IS_PUBLIC_KEY, [
       context.getHandler(),
       context.getClass(),
     ]);
-    if (isPublic) return true;
-    return super.canActivate(context);
+    if (!isPublic) return (await super.canActivate(context)) as boolean;
+
+    // Public routes still identify a signed-in viewer when a token is sent,
+    // but a missing or invalid token never blocks the request.
+    const request = context.switchToHttp().getRequest<{ headers: Record<string, unknown> }>();
+    if (!request.headers.authorization) return true;
+    try {
+      await super.canActivate(context);
+    } catch {
+      // Treat as anonymous.
+    }
+    return true;
   }
 }
