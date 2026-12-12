@@ -13,7 +13,13 @@ import {
   ParseIntPipe,
   DefaultValuePipe,
   BadRequestException,
+  ParseBoolPipe,
+  UploadedFile,
+  UseInterceptors,
 } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { Public } from '../../common/decorators/public.decorator';
+import { imageUpload, publicUploadPath, requireFile } from '../../common/uploads/upload-options';
 import { LabsService } from './labs.service';
 import { CreateLabDto } from './dto/create-lab.dto';
 import { UpdateLabDto } from './dto/update-lab.dto';
@@ -39,19 +45,28 @@ export class LabsController {
     return this.labsService.createLab(createLabDto, req.user!.id);
   }
 
+  @Public()
   @Get()
   findAll(
     @Req() req: IRequest,
+    @Query('q') q?: string,
     @Query('domain') domain?: string,
     @Query('country') country?: string,
     @Query('city') city?: string,
+    @Query('supervisor') supervisor?: string,
+    @Query('equipment') equipment?: string,
+    @Query('tagId', new ParseUUIDPipe({ optional: true })) tagId?: string,
+    @Query('verified', new ParseBoolPipe({ optional: true })) verified?: boolean,
     @Query('page', new DefaultValuePipe(1), ParseIntPipe) page: number = 1,
     @Query('limit', new DefaultValuePipe(10), ParseIntPipe) limit: number = 10,
   ) {
     if (page < 1) throw new BadRequestException('Page must be greater than 0');
     if (limit < 1) throw new BadRequestException('Limit must be greater than 0');
 
-    return this.labsService.findAllLabs({ domain, country, city, page, limit }, req.user!);
+    return this.labsService.findAllLabs(
+      { q, domain, country, city, supervisor, equipment, tagId, verified, page, limit },
+      req.user ?? null,
+    );
   }
 
  
@@ -63,11 +78,13 @@ export class LabsController {
     return this.labsService.createTag(dto);
   }
 
+  @Public()
   @Get('tags')
   findAllTags() {
     return this.labsService.findAllTags();
   }
 
+  @Public()
   @Get('tags/:id')
   findTagById(@Param('id', ParseUUIDPipe) id: string) {
     return this.labsService.findTagById(id);
@@ -88,9 +105,20 @@ export class LabsController {
   }
 
 
+  @Public()
   @Get(':id')
   findOne(@Param('id', ParseUUIDPipe) id: string, @Req() req: IRequest) {
-    return this.labsService.findLabById(id, req.user!);
+    return this.labsService.findLabById(id, req.user ?? null);
+  }
+
+  @Post(':id/logo')
+  @UseInterceptors(FileInterceptor('file', imageUpload('logos')))
+  uploadLogo(
+    @Param('id', ParseUUIDPipe) id: string,
+    @UploadedFile() file: Express.Multer.File | undefined,
+    @Req() req: IRequest,
+  ) {
+    return this.labsService.setLogo(id, publicUploadPath('logos', requireFile(file)), req.user!.id);
   }
 
   @Patch(':id')
@@ -137,9 +165,10 @@ export class LabsController {
     return this.labsService.addLabCapability(id, dto, req.user!.id);
   }
 
+  @Public()
   @Get(':id/capabilities')
   findCapabilities(@Param('id', ParseUUIDPipe) id: string, @Req() req: IRequest) {
-    return this.labsService.findLabCapabilities(id, req.user!);
+    return this.labsService.findLabCapabilities(id, req.user ?? null);
   }
 
   @Delete(':id/capabilities/:capabilityId')

@@ -22,6 +22,7 @@ import { LabMemberRole, LabVisibility } from './enums/lab.enums';
 import { AuthUser } from '../../common/interfaces/auth-user.interface';
 import { AccountRole } from '../../common/enums/account-role.enum';
 import { Equipment } from '../equipment/entities/equipment.entity';
+import { VerificationStatus } from '../../common/enums/verification-status.enum';
 
 const MAX_PAGE_SIZE = 100;
 
@@ -66,16 +67,19 @@ export class LabsService {
     if (!isMember) throw new ForbiddenException(message);
   }
 
-  private isAdmin(user: AuthUser): boolean {
+  private isAdmin(user: AuthUser | null): boolean {
+    if (!user) return false;
     const roles = user.roles ?? (user.role ? [user.role] : []);
     return roles.includes(AccountRole.ADMIN);
   }
 
-  private async assertCanView(lab: Lab, user: AuthUser): Promise<void> {
+  private async assertCanView(lab: Lab, user: AuthUser | null): Promise<void> {
     if (lab.visibility !== LabVisibility.PRIVATE || this.isAdmin(user)) return;
-    const isMember = await this.memberRepository.exist({
-      where: { labId: lab.labId, userId: user.id },
-    });
+    const isMember =
+      !!user &&
+      (await this.memberRepository.exist({
+        where: { labId: lab.labId, userId: user.id },
+      }));
     if (!isMember) throw new NotFoundException('Lab not found');
   }
 
@@ -116,38 +120,100 @@ export class LabsService {
 
   async findAllLabs(
     query: {
+      q?: string;
       domain?: string;
       country?: string;
       city?: string;
+      supervisor?: string;
+      equipment?: string;
+      tagId?: string;
+      verified?: boolean;
       page?: number;
       limit?: number;
     },
-    user: AuthUser,
+    user: AuthUser | null,
   ) {
-    const { domain, country, city } = query;
+    const { q, domain, country, city, supervisor, equipment, tagId, verified } = query;
     const page = Math.max(query.page ?? 1, 1);
     const limit = Math.min(Math.max(query.limit ?? 10, 1), MAX_PAGE_SIZE);
 
     const queryBuilder = this.labRepository.createQueryBuilder('lab');
 
+    if (q) {
+      queryBuilder.andWhere(
+        new Brackets((qb) => {
+          qb.where('lab.name ILIKE :q').orWhere('lab.description ILIKE :q');
+        }),
+        { q: `%${q}%` },
+      );
+    }
     if (domain) queryBuilder.andWhere('lab.domain = :domain', { domain });
     if (country) queryBuilder.andWhere('lab.country = :country', { country });
     if (city) queryBuilder.andWhere('lab.city = :city', { city });
+    if (verified !== undefined) {
+      queryBuilder.andWhere(
+        verified ? 'lab.verificationStatus = :verifiedStatus' : 'lab.verificationStatus <> :verifiedStatus',
+        { verifiedStatus: VerificationStatus.VERIFIED },
+      );
+    }
 
-    if (!this.isAdmin(user)) {
-      const memberQuery = queryBuilder
+    if (supervisor) {
+      const supervisorQuery = queryBuilder
         .subQuery()
         .select('1')
-        .from(LabMember, 'member')
-        .where('member.labId = lab.labId')
-        .andWhere('member.userId = :viewerId')
+        .from(LabMember, 'sup')
+        .where('sup.labId = lab.labId')
+        .andWhere('sup.supervisorName ILIKE :supervisor')
         .getQuery();
-      queryBuilder.andWhere(
-        new Brackets((qb) => {
-          qb.where('lab.visibility = :publicVisibility').orWhere(`EXISTS ${memberQuery}`);
-        }),
-        { publicVisibility: LabVisibility.PUBLIC, viewerId: user.id },
-      );
+      queryBuilder.andWhere(`EXISTS ${supervisorQuery}`, { supervisor: `%${supervisor}%` });
+    }
+
+    if (equipment) {
+      const equipmentQuery = queryBuilder
+        .subQuery()
+        .select('1')
+        .from(Equipment, 'eq')
+        .where('eq.labId = lab.labId')
+        .andWhere(
+          new Brackets((qb) => {
+            qb.where('eq.name ILIKE :equipment').orWhere('eq.equipmentType ILIKE :equipment');
+          }),
+        )
+        .getQuery();
+      queryBuilder.andWhere(`EXISTS ${equipmentQuery}`, { equipment: `%${equipment}%` });
+    }
+
+    if (tagId) {
+      const tagQuery = queryBuilder
+        .subQuery()
+        .select('1')
+        .from(LabCapability, 'cap')
+        .where('cap.labId = lab.labId')
+        .andWhere('cap.tagId = :tagId')
+        .getQuery();
+      queryBuilder.andWhere(`EXISTS ${tagQuery}`, { tagId });
+    }
+
+    if (!this.isAdmin(user)) {
+      if (!user) {
+        queryBuilder.andWhere('lab.visibility = :publicVisibility', {
+          publicVisibility: LabVisibility.PUBLIC,
+        });
+      } else {
+        const memberQuery = queryBuilder
+          .subQuery()
+          .select('1')
+          .from(LabMember, 'member')
+          .where('member.labId = lab.labId')
+          .andWhere('member.userId = :viewerId')
+          .getQuery();
+        queryBuilder.andWhere(
+          new Brackets((qb) => {
+            qb.where('lab.visibility = :publicVisibility').orWhere(`EXISTS ${memberQuery}`);
+          }),
+          { publicVisibility: LabVisibility.PUBLIC, viewerId: user.id },
+        );
+      }
     }
 
   
@@ -169,7 +235,7 @@ export class LabsService {
     };
   }
 
-  async findLabById(labId: string, user: AuthUser): Promise<Lab> {
+  async findLabById(labId: string, user: AuthUser | null): Promise<Lab> {
     const lab = await this.labRepository.findOne({
       where: { labId },
       relations: { members: true, capabilities: { tag: true } },
@@ -190,6 +256,13 @@ export class LabsService {
     }
 
     Object.assign(lab, updateDto);
+    return this.labRepository.save(lab);
+  }
+
+  async setLogo(id: string, logoPath: string, userId: string): Promise<Lab> {
+    const lab = await this.getLabWithMembers(id);
+    this.assertOwner(lab, userId, 'Only the lab owner can change the logo.');
+    lab.logoPath = logoPath;
     return this.labRepository.save(lab);
   }
 
@@ -323,7 +396,7 @@ export class LabsService {
     return this.labCapabilityRepository.save(labCapability);
   }
 
-  async findLabCapabilities(labId: string, user: AuthUser) {
+  async findLabCapabilities(labId: string, user: AuthUser | null) {
     const lab = await this.labRepository.findOne({ where: { labId } });
     if (!lab) throw new NotFoundException('Lab not found');
     await this.assertCanView(lab, user);
