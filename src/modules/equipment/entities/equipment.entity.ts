@@ -39,6 +39,16 @@ export class Equipment {
   @Column({ default: true })
   requiresApproval!: boolean;
 
+  // Credits charged per booked hour.
+  @Column({
+    type: "numeric",
+    precision: 10,
+    scale: 2,
+    default: 1,
+    transformer: { to: (v?: number) => v, from: (v: string | null) => (v == null ? v : Number(v)) },
+  })
+  creditCost!: number;
+
   @Column({
     type: "enum",
     enum: EquipmentStatus,

@@ -17,8 +17,15 @@ import {
   MoreThan,
   MoreThanOrEqual,
   Not,
+  QueryFailedError,
   Repository,
 } from "typeorm";
+import { EventEmitter2 } from "@nestjs/event-emitter";
+import {
+  BookingCreatedEvent,
+  BookingStatusChangedEvent,
+  LabifyEvents,
+} from "../../common/events/labify-events";
 
 import { CreateBookingDto } from "./dto/create-booking.dto";
 import { UpdateBookingDto } from "./dto/update-booking.dto";
@@ -33,6 +40,9 @@ import { BookingStatus } from "../../common/enums/booking-status.enum";
 import { EquipmentStatus } from "../../common/enums/equipment-status.enum";
 import { AccountRole } from "../../common/enums/account-role.enum";
 import { AuthUser } from "../../common/interfaces/auth-user.interface";
+
+// Statuses that no longer hold the slot and whose credits are returned.
+const RELEASED_STATUSES: BookingStatus[] = [BookingStatus.CANCELLED, BookingStatus.REJECTED];
 
 @Injectable()
 export class BookingService {
@@ -50,6 +60,7 @@ export class BookingService {
     private readonly maintenanceTicketRepository: Repository<MaintenanceTicket>,
 
     private readonly dataSource: DataSource,
+    private readonly events: EventEmitter2,
   ) {}
 
   async createBooking(dto: CreateBookingDto, user: AuthUser) {
@@ -71,58 +82,73 @@ export class BookingService {
     await this.assertValidSlot(dto.equipmentId, startTime, endTime);
     await this.assertNoMaintenanceDowntime(dto.equipmentId, startTime, endTime);
     await this.assertRulesAllow(dto.equipmentId, startTime, endTime, user.id);
+    await this.assertTrainingConfirmed(dto.equipmentId, dto.trainingConfirmed);
 
-    return await this.dataSource.transaction(async (manager) => {
-      const locked = await manager.findOne(Equipment, {
-        where: { equipmentId: dto.equipmentId },
-        lock: { mode: "pessimistic_write" },
-      });
+    const booking = await this.withOverlapGuard(() =>
+      this.dataSource.transaction(async (manager) => {
+        const locked = await manager.findOne(Equipment, {
+          where: { equipmentId: dto.equipmentId },
+          lock: { mode: "pessimistic_write" },
+        });
 
-      if (!locked) {
-        throw new NotFoundException("Equipment not found");
-      }
+        if (!locked) {
+          throw new NotFoundException("Equipment not found");
+        }
 
-      await this.assertValidSlot(dto.equipmentId, startTime, endTime, undefined, manager);
-      await this.assertNoMaintenanceDowntime(
-        dto.equipmentId,
-        startTime,
-        endTime,
-        manager,
-      );
-      await this.assertRulesAllow(
-        dto.equipmentId,
-        startTime,
-        endTime,
-        user.id,
-        undefined,
-        manager,
-      );
-
-      const booking = await manager.save(
-        manager.create(Booking, {
-          equipmentId: dto.equipmentId,
-          userId: user.id,
+        await this.assertValidSlot(dto.equipmentId, startTime, endTime, undefined, manager);
+        await this.assertNoMaintenanceDowntime(
+          dto.equipmentId,
           startTime,
           endTime,
-          purpose: dto.purpose,
-          status: locked.requiresApproval
-            ? BookingStatus.PENDING
-            : BookingStatus.APPROVED,
-        }),
-      );
+          manager,
+        );
+        await this.assertRulesAllow(
+          dto.equipmentId,
+          startTime,
+          endTime,
+          user.id,
+          undefined,
+          manager,
+        );
 
-      await manager.save(
-        manager.create(CreditLedger, {
-          userId: user.id,
-          amount: this.creditAmount(startTime, endTime),
-          reason: "Equipment booking",
-          refType: "booking",
-          refId: booking.bookingId,
-        }),
-      );
+        const created = await manager.save(
+          manager.create(Booking, {
+            equipmentId: dto.equipmentId,
+            userId: user.id,
+            startTime,
+            endTime,
+            purpose: dto.purpose,
+            status: locked.requiresApproval
+              ? BookingStatus.PENDING
+              : BookingStatus.APPROVED,
+          }),
+        );
 
-      return booking;
-    });
+        await manager.save(
+          manager.create(CreditLedger, {
+            userId: user.id,
+            amount: this.creditAmount(startTime, endTime, locked.creditCost),
+            reason: "Equipment booking",
+            refType: "booking",
+            refId: created.bookingId,
+          }),
+        );
+
+        return created;
+      }),
+    );
+
+    this.events.emit(LabifyEvents.BOOKING_CREATED, {
+      bookingId: booking.bookingId,
+      equipmentId: equipment.equipmentId,
+      equipmentName: equipment.name,
+      labId: equipment.labId,
+      userId: booking.userId,
+      status: booking.status,
+      startTime: booking.startTime,
+    } satisfies BookingCreatedEvent);
+
+    return booking;
   }
 
   async getAllBookings(
@@ -191,6 +217,12 @@ export class BookingService {
       );
     }
 
+    if (RELEASED_STATUSES.includes(booking.status)) {
+      throw new BadRequestException(
+        "Cancelled or rejected bookings cannot be changed. Create a new booking instead.",
+      );
+    }
+
     const startTime = dto.startTime ? new Date(dto.startTime) : booking.startTime;
     const endTime = dto.endTime ? new Date(dto.endTime) : booking.endTime;
     const timesChanged = Boolean(dto.startTime || dto.endTime);
@@ -214,7 +246,8 @@ export class BookingService {
       );
     }
 
-    const wasCancelled = booking.status === BookingStatus.CANCELLED;
+    const previousStatus = booking.status;
+    const wasReleased = RELEASED_STATUSES.includes(previousStatus);
     Object.assign(booking, dto);
     booking.startTime = startTime;
     booking.endTime = endTime;
@@ -236,13 +269,32 @@ export class BookingService {
       booking.status = BookingStatus.PENDING;
     }
 
-    return await this.dataSource.transaction(async (manager) => {
-      const saved = await manager.save(booking);
-      if (!wasCancelled && saved.status === BookingStatus.CANCELLED) {
-        await this.refundBooking(manager, saved);
-      }
-      return saved;
-    });
+    const saved = await this.withOverlapGuard(() =>
+      this.dataSource.transaction(async (manager) => {
+        const result = await manager.save(booking);
+        if (!wasReleased && RELEASED_STATUSES.includes(result.status)) {
+          await this.refundBooking(manager, result);
+        }
+        return result;
+      }),
+    );
+
+    if (saved.status !== previousStatus) {
+      this.events.emit(LabifyEvents.BOOKING_STATUS_CHANGED, {
+        bookingId: saved.bookingId,
+        equipmentId: saved.equipmentId,
+        equipmentName: saved.equipment.name,
+        labId: saved.equipment.labId,
+        userId: saved.userId,
+        previousStatus,
+        status: saved.status,
+        changedById: user.id,
+        startTime: saved.startTime,
+        endTime: saved.endTime,
+      } satisfies BookingStatusChangedEvent);
+    }
+
+    return saved;
   }
 
   async deleteBooking(id: string, user: AuthUser) {
@@ -259,7 +311,7 @@ export class BookingService {
     }
 
     await this.dataSource.transaction(async (manager) => {
-      if (booking.status !== BookingStatus.CANCELLED) {
+      if (!RELEASED_STATUSES.includes(booking.status)) {
         await this.refundBooking(manager, booking);
       }
       await manager.delete(Booking, id);
@@ -492,9 +544,37 @@ export class BookingService {
     );
   }
 
-  private creditAmount(startTime: Date, endTime: Date) {
+  private creditAmount(startTime: Date, endTime: Date, creditCost = 1) {
     const hours = (endTime.getTime() - startTime.getTime()) / 3600000;
-    return -Number(hours.toFixed(2));
+    return -Number((hours * Number(creditCost)).toFixed(2));
+  }
+
+  private async assertTrainingConfirmed(equipmentId: string, confirmed?: boolean) {
+    if (confirmed) return;
+    const rule = await this.equipmentRuleRepository.findOne({
+      where: { equipmentId, isActive: true, requiredTraining: Not(IsNull()) },
+    });
+    if (rule?.requiredTraining) {
+      throw new BadRequestException(
+        `Confirm that you have completed the required training: ${rule.requiredTraining}`,
+      );
+    }
+  }
+
+  // The database exclusion constraint is the last line of defence against
+  // overlapping bookings; surface its violation as a normal conflict.
+  private async withOverlapGuard<T>(work: () => Promise<T>): Promise<T> {
+    try {
+      return await work();
+    } catch (error) {
+      if (
+        error instanceof QueryFailedError &&
+        (error.driverError as { code?: string })?.code === "23P01"
+      ) {
+        throw new ConflictException("Equipment is already booked for this time slot");
+      }
+      throw error;
+    }
   }
 
   private startOfIsoWeek(date: Date) {

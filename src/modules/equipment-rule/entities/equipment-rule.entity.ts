@@ -40,6 +40,10 @@ export class EquipmentRule {
   @Column({ type: "int", nullable: true })
   bufferMinutes?: number;
 
+  // Training the booker must confirm before booking, e.g. "Laser safety".
+  @Column({ type: "varchar", nullable: true })
+  requiredTraining?: string | null;
+
   @Column({ default: true })
   isActive!: boolean;
 

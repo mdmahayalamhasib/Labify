@@ -41,6 +41,11 @@ export class UpdateEquipmentRuleDto {
   bufferMinutes?: number;
 
   @IsOptional()
+  @IsString()
+  @MaxLength(150)
+  requiredTraining?: string;
+
+  @IsOptional()
   @IsBoolean()
   isActive?: boolean;
 }

@@ -5,6 +5,7 @@ import {
   IsUUID,
   IsOptional,
   IsDateString,
+  IsBoolean,
 } from "class-validator";
 
 export class CreateBookingDto {
@@ -23,4 +24,9 @@ export class CreateBookingDto {
   @IsOptional()
   @IsString()
   purpose?: string;
+
+  // Must be true when an active rule on the equipment lists required training.
+  @IsOptional()
+  @IsBoolean()
+  trainingConfirmed?: boolean;
 }
