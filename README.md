@@ -167,6 +167,6 @@ postman/        Postman collection
 docs/           Proposal, report, and architecture diagram
 ```
 
-## Team
+## Team Author
 
-PhoenixDev, CSC4161 Advanced Programming in Web Technology: Sazid Ahmed Ekram, Kanij Fatema, Tasfia Islam Raisha, Mahay Alam Hasib.
+Mahay Alam Hasib, Sazid Ahmed Ekram, Tasfia Islam Raisha and Kanij Fatema Easha.
