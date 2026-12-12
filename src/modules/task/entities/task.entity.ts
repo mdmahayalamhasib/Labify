@@ -25,7 +25,7 @@ export class Task {
 
   @Column({ type: "uuid" })
   milestoneId!: string;
-  @ManyToOne(() => Milestone)
+  @ManyToOne(() => Milestone, (milestone) => milestone.tasks)
   @JoinColumn({ name: "milestone_id" })
   milestone!: Milestone;
   @Column({ type: "uuid" })

@@ -12,6 +12,7 @@ import {
   CreateProjectDto,
   UpdateProjectDto,
 } from "./dto/project.dto";
+import { withMilestoneProgress } from "../milestone/milestone-progress";
 
 @Injectable()
 export class ProjectService {
@@ -32,12 +33,13 @@ export class ProjectService {
   
 async getAllProjects(page: number, limit: number) {
   const [projects, total] = await this.projectRepository.findAndCount({
+    relations: { milestones: { tasks: true } },
     skip: (page - 1) * limit,
     take: limit,
   });
 
   return {
-    data: projects,
+    data: projects.map((project) => this.withProgress(project)),
     meta: {
       page,
       limit,
@@ -50,13 +52,23 @@ async getAllProjects(page: number, limit: number) {
   async getProjectById(id: string) {
     const project = await this.projectRepository.findOne({
       where: { projectId: id },
+      relations: { milestones: { tasks: true } },
     });
 
     if (!project) {
       throw new NotFoundException("Project not found");
     }
 
-    return project;
+    return this.withProgress(project);
+  }
+
+  private withProgress(project: Project) {
+    return {
+      ...project,
+      milestones: (project.milestones ?? []).map((milestone) =>
+        withMilestoneProgress(milestone),
+      ),
+    };
   }
 
   async updateProject(id: string, dto: UpdateProjectDto) {
