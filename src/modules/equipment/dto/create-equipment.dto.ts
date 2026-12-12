@@ -7,6 +7,8 @@ import {
   IsBoolean,
   IsEnum,
   MaxLength,
+  IsNumber,
+  Min,
 } from "class-validator";
 
 import { EquipmentStatus } from "@/common/enums/equipment-status.enum";
@@ -38,6 +40,11 @@ export class CreateEquipmentDto {
   @IsOptional()
   @IsBoolean()
   requiresApproval?: boolean;
+
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  creditCost?: number;
 
   @IsOptional()
   @IsEnum(EquipmentStatus)
