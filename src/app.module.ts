@@ -1,6 +1,10 @@
 import { Module } from "@nestjs/common";
+import { APP_GUARD } from "@nestjs/core";
+import { EventEmitterModule } from "@nestjs/event-emitter";
+import { ThrottlerGuard, ThrottlerModule } from "@nestjs/throttler";
 import { TaskModule } from "./modules/task/task.module";
 import { ConfigModule } from "@nestjs/config";
+import { MailModule } from "@/common/mail/mail.module";
 import { PostgresDatabaseProviderModule } from "@/providers/database/postgres/provider.module";
 import { AppController } from "@/src/app.controller";
 import { AppService } from "@/src/app.service";
@@ -15,10 +19,18 @@ import { MaintenanceTicketModule } from "./modules/maintenance-ticket/maintenanc
 import { BookingModule } from "./modules/booking/booking.module";
 import { AuthModule } from "@/modules/auth/auth.module";
 import { LabsModule } from "@/modules/labs/labs.module";
+import { NotificationsModule } from "@/modules/notifications/notifications.module";
+import { CollaborationModule } from "@/modules/collaboration/collaboration.module";
+import { MeetingsModule } from "@/modules/meetings/meetings.module";
+import { RewardsModule } from "@/modules/rewards/rewards.module";
+import { AdminModule } from "@/modules/admin/admin.module";
 
 @Module({
   imports: [
     PostgresDatabaseProviderModule,
+    EventEmitterModule.forRoot(),
+    ThrottlerModule.forRoot([{ ttl: 60_000, limit: 120 }]),
+    MailModule,
     ProjectModule,
     MilestoneModule,
     TaskModule,
@@ -29,6 +41,11 @@ import { LabsModule } from "@/modules/labs/labs.module";
     BookingModule,
     LabsModule,
     AuthModule,
+    NotificationsModule,
+    CollaborationModule,
+    MeetingsModule,
+    RewardsModule,
+    AdminModule,
 
     ConfigModule.forRoot({
       isGlobal: true,
@@ -45,6 +62,6 @@ import { LabsModule } from "@/modules/labs/labs.module";
     }),
   ],
   controllers: [AppController],
-  providers: [AppService],
+  providers: [AppService, { provide: APP_GUARD, useClass: ThrottlerGuard }],
 })
 export class AppModule {}
