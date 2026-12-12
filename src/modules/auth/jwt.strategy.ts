@@ -1,5 +1,10 @@
 // Author: Sazid Ahmed Ekram
-import { Injectable, UnauthorizedException } from "@nestjs/common";
+import {
+  ForbiddenException,
+  Injectable,
+  UnauthorizedException,
+} from "@nestjs/common";
+import { AccountStatus } from "@/common/enums/account-status.enum";
 import { ConfigService } from "@nestjs/config";
 import { PassportStrategy } from "@nestjs/passport";
 import { ExtractJwt, Strategy } from "passport-jwt";
@@ -27,16 +32,23 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
   }
 
   async validate(payload: JwtPayload) {
+    let user: Awaited<ReturnType<UsersService["findById"]>>;
     try {
-      const user = await this.usersService.findById(payload.sub);
-      return {
-        id: user.userId,
-        email: user.email,
-        role: user.role,
-        roles: [user.role],
-      };
+      user = await this.usersService.findById(payload.sub);
     } catch {
       throw new UnauthorizedException("User account no longer exists");
     }
+
+    // Tokens issued before a suspension stop working immediately.
+    if (user.status === AccountStatus.SUSPENDED) {
+      throw new ForbiddenException("This account has been suspended");
+    }
+
+    return {
+      id: user.userId,
+      email: user.email,
+      role: user.role,
+      roles: [user.role],
+    };
   }
 }

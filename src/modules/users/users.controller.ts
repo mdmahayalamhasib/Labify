@@ -28,7 +28,7 @@ export class UsersController {
 
   @Post()
   create(@Body() dto: CreateUserDto) {
-    return this.usersService.create(dto);
+    return this.usersService.create(dto, { emailConfirmed: true });
   }
 
   @Get()
